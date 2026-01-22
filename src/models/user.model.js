@@ -20,7 +20,7 @@ const userSchema = new mongoose.Schema(
     email: {
       type: String,
       required: [true, 'Email is required'],
-      unique: true,
+      unique: true, // index automatically created
       trim: true,
       lowercase: true,
       match: [/^\S+@\S+\.\S+$/, 'Please provide a valid email'],
@@ -28,7 +28,7 @@ const userSchema = new mongoose.Schema(
     phoneNumber: {
       type: String,
       required: [true, 'Phone number is required'],
-      unique: true,
+      unique: true, // index automatically created
       match: [/^[6-9]\d{9}$/, 'Please provide a valid Indian phone number'],
     },
     password: {
@@ -45,7 +45,7 @@ const userSchema = new mongoose.Schema(
     },
     upiId: {
       type: String,
-      unique: true,
+      unique: true, // index automatically created
     },
     isActive: {
       type: Boolean,
@@ -94,28 +94,25 @@ userSchema.virtual('fullName').get(function () {
   return `${this.firstName} ${this.lastName}`;
 });
 
-// Indexes
-userSchema.index({ email: 1 });
-userSchema.index({ phoneNumber: 1 });
-userSchema.index({ upiId: 1 });
+// Removed duplicate indexes
+// userSchema.index({ email: 1 });
+// userSchema.index({ phoneNumber: 1 });
+// userSchema.index({ upiId: 1 });
 
 // Pre-save middleware to hash password and generate UPI ID
 userSchema.pre('save', async function (next) {
-  // Hash password if modified
   if (this.isModified('password')) {
     this.password = await bcrypt.hash(this.password, config.bcrypt.saltRounds);
   }
-  
-  // Hash PIN if modified
+
   if (this.isModified('pin') && this.pin) {
     this.pin = await bcrypt.hash(this.pin, config.bcrypt.saltRounds);
   }
-  
-  // Generate UPI ID for new users
+
   if (this.isNew && !this.upiId) {
     this.upiId = generateUpiId(this.phoneNumber);
   }
-  
+
   next();
 });
 

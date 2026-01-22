@@ -5,7 +5,7 @@ const transactionSchema = new mongoose.Schema(
   {
     referenceId: {
       type: String,
-      unique: true,
+      unique: true, // unique index automatically
       required: true,
     },
     type: {
@@ -16,7 +16,7 @@ const transactionSchema = new mongoose.Schema(
     sender: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
-      default: null, // null for deposits
+      default: null,
     },
     senderWallet: {
       type: mongoose.Schema.Types.ObjectId,
@@ -26,7 +26,7 @@ const transactionSchema = new mongoose.Schema(
     receiver: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
-      default: null, // null for withdrawals
+      default: null,
     },
     receiverWallet: {
       type: mongoose.Schema.Types.ObjectId,
@@ -73,42 +73,23 @@ const transactionSchema = new mongoose.Schema(
     idempotencyKey: {
       type: String,
       sparse: true,
-      unique: true,
+      unique: true, // unique index automatically
     },
-    completedAt: {
-      type: Date,
-      default: null,
-    },
-    failedAt: {
-      type: Date,
-      default: null,
-    },
-    balanceAfterSender: {
-      type: Number,
-      default: null,
-    },
-    balanceAfterReceiver: {
-      type: Number,
-      default: null,
-    },
+    completedAt: { type: Date, default: null },
+    failedAt: { type: Date, default: null },
+    balanceAfterSender: { type: Number, default: null },
+    balanceAfterReceiver: { type: Number, default: null },
   },
-  {
-    timestamps: true,
-    toJSON: { virtuals: true },
-    toObject: { virtuals: true },
-  }
+  { timestamps: true, toJSON: { virtuals: true }, toObject: { virtuals: true } }
 );
 
-// Indexes for efficient queries
-transactionSchema.index({ referenceId: 1 });
+// ✅ Removed duplicate indexes for referenceId and idempotencyKey
 transactionSchema.index({ sender: 1, createdAt: -1 });
 transactionSchema.index({ receiver: 1, createdAt: -1 });
 transactionSchema.index({ status: 1 });
 transactionSchema.index({ type: 1 });
-transactionSchema.index({ idempotencyKey: 1 });
 transactionSchema.index({ createdAt: -1 });
-
-// Compound index for user transaction history
+// Compound index for history
 transactionSchema.index({ sender: 1, receiver: 1, createdAt: -1 });
 
 // Pre-save: Generate reference ID
@@ -119,9 +100,7 @@ transactionSchema.pre('save', function (next) {
   next();
 });
 
-/**
- * Mark transaction as completed
- */
+// Methods (same as original)
 transactionSchema.methods.markCompleted = async function (senderBalance, receiverBalance) {
   this.status = 'completed';
   this.completedAt = new Date();
@@ -130,9 +109,6 @@ transactionSchema.methods.markCompleted = async function (senderBalance, receive
   await this.save();
 };
 
-/**
- * Mark transaction as failed
- */
 transactionSchema.methods.markFailed = async function (reason) {
   this.status = 'failed';
   this.failedAt = new Date();
@@ -140,35 +116,25 @@ transactionSchema.methods.markFailed = async function (reason) {
   await this.save();
 };
 
-/**
- * Mark transaction as reversed
- */
 transactionSchema.methods.markReversed = async function (reason) {
   this.status = 'reversed';
   this.metadata.reversalReason = reason;
   await this.save();
 };
 
-/**
- * Get user transactions
- */
 transactionSchema.statics.getUserTransactions = async function (userId, options = {}) {
   const { page = 1, limit = 10, type, status, startDate, endDate } = options;
   const skip = (page - 1) * limit;
-  
-  const filter = {
-    $or: [{ sender: userId }, { receiver: userId }],
-  };
-  
+
+  const filter = { $or: [{ sender: userId }, { receiver: userId }] };
   if (type) filter.type = type;
   if (status) filter.status = status;
-  
   if (startDate || endDate) {
     filter.createdAt = {};
     if (startDate) filter.createdAt.$gte = new Date(startDate);
     if (endDate) filter.createdAt.$lte = new Date(endDate);
   }
-  
+
   const [transactions, total] = await Promise.all([
     this.find(filter)
       .sort({ createdAt: -1 })
@@ -178,27 +144,20 @@ transactionSchema.statics.getUserTransactions = async function (userId, options 
       .populate('receiver', 'firstName lastName upiId phoneNumber'),
     this.countDocuments(filter),
   ]);
-  
+
   return { transactions, total, page, limit };
 };
 
-/**
- * Find by idempotency key
- */
 transactionSchema.statics.findByIdempotencyKey = async function (key) {
   return this.findOne({ idempotencyKey: key });
 };
 
-/**
- * Get daily transaction summary for user
- */
 transactionSchema.statics.getDailySummary = async function (userId, date = new Date()) {
   const startOfDay = new Date(date);
   startOfDay.setHours(0, 0, 0, 0);
-  
   const endOfDay = new Date(date);
   endOfDay.setHours(23, 59, 59, 999);
-  
+
   const summary = await this.aggregate([
     {
       $match: {
@@ -210,24 +169,15 @@ transactionSchema.statics.getDailySummary = async function (userId, date = new D
     {
       $group: {
         _id: null,
-        totalSent: {
-          $sum: {
-            $cond: [{ $eq: ['$sender', userId] }, '$amount', 0],
-          },
-        },
-        totalReceived: {
-          $sum: {
-            $cond: [{ $eq: ['$receiver', userId] }, '$amount', 0],
-          },
-        },
+        totalSent: { $sum: { $cond: [{ $eq: ['$sender', userId] }, '$amount', 0] } },
+        totalReceived: { $sum: { $cond: [{ $eq: ['$receiver', userId] }, '$amount', 0] } },
         transactionCount: { $sum: 1 },
       },
     },
   ]);
-  
+
   return summary[0] || { totalSent: 0, totalReceived: 0, transactionCount: 0 };
 };
 
 const Transaction = mongoose.model('Transaction', transactionSchema);
-
 module.exports = Transaction;

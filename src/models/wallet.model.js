@@ -6,7 +6,7 @@ const walletSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: true,
-      unique: true,
+      unique: true, // <-- keep this
     },
     balance: {
       type: Number,
@@ -58,84 +58,42 @@ const walletSchema = new mongoose.Schema(
   }
 );
 
-// Indexes
-walletSchema.index({ user: 1 });
+// Only keep this index
 walletSchema.index({ isActive: 1 });
 
-/**
- * Check if wallet has sufficient balance
- */
+// Methods remain same
 walletSchema.methods.hasSufficientBalance = function (amount) {
   return this.balance >= amount;
 };
 
-/**
- * Credit amount to wallet (atomic operation with optimistic locking)
- */
 walletSchema.methods.credit = async function (amount, session = null) {
   const currentVersion = this.version;
-  
   const result = await this.constructor.findOneAndUpdate(
     { _id: this._id, version: currentVersion },
-    {
-      $inc: {
-        balance: amount,
-        totalReceived: amount,
-        version: 1,
-      },
-    },
+    { $inc: { balance: amount, totalReceived: amount, version: 1 } },
     { new: true, session }
   );
-  
-  if (!result) {
-    throw new Error('Wallet update conflict. Please retry.');
-  }
-  
+  if (!result) throw new Error('Wallet update conflict. Please retry.');
   return result;
 };
 
-/**
- * Debit amount from wallet (atomic operation with optimistic locking)
- */
 walletSchema.methods.debit = async function (amount, session = null) {
   const currentVersion = this.version;
-  
-  // Check balance first
-  if (this.balance < amount) {
-    throw new Error('Insufficient balance');
-  }
-  
+  if (this.balance < amount) throw new Error('Insufficient balance');
+
   const result = await this.constructor.findOneAndUpdate(
-    {
-      _id: this._id,
-      version: currentVersion,
-      balance: { $gte: amount },
-    },
-    {
-      $inc: {
-        balance: -amount,
-        totalSent: amount,
-        dailySpent: amount,
-        version: 1,
-      },
-    },
+    { _id: this._id, version: currentVersion, balance: { $gte: amount } },
+    { $inc: { balance: -amount, totalSent: amount, dailySpent: amount, version: 1 } },
     { new: true, session }
   );
-  
-  if (!result) {
-    throw new Error('Insufficient balance or wallet update conflict');
-  }
-  
+
+  if (!result) throw new Error('Insufficient balance or wallet update conflict');
   return result;
 };
 
-/**
- * Reset daily spent (called at start of new day)
- */
 walletSchema.methods.resetDailySpent = async function () {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  
   if (this.dailySpentDate < today) {
     this.dailySpent = 0;
     this.dailySpentDate = today;
@@ -143,27 +101,18 @@ walletSchema.methods.resetDailySpent = async function () {
   }
 };
 
-/**
- * Lock wallet
- */
 walletSchema.methods.lock = async function (reason) {
   this.isLocked = true;
   this.lockReason = reason;
   await this.save();
 };
 
-/**
- * Unlock wallet
- */
 walletSchema.methods.unlock = async function () {
   this.isLocked = false;
   this.lockReason = null;
   await this.save();
 };
 
-/**
- * Get wallet by user ID
- */
 walletSchema.statics.getByUserId = async function (userId) {
   return this.findOne({ user: userId, isActive: true });
 };
